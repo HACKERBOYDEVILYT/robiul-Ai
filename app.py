@@ -795,21 +795,43 @@ elif menu == "💬 Chat":
                             except Exception as e:
                                 st.error(f"Voice error: {e}")
 
-    # ----- ChatGPT/Grok style input bar (icons + text) -----
-    # Streamlit can't put widgets inside chat_input, so icons sit just above it
-    bar1, bar2, bar3, bar4 = st.columns([1, 1, 1, 8])
-    with bar1:
-        if st.button("📎", help="File / Image", use_container_width=True, key="btn_attach"):
+    # ----- Grok-style compact icon bar (just above input) -----
+    st.markdown("""
+    <style>
+    /* Compact icon buttons like Grok */
+    div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) {
+        gap: 0.35rem !important;
+        align-items: center !important;
+    }
+    div[data-testid="column"] button {
+        min-height: 40px !important;
+        height: 40px !important;
+        padding: 0 10px !important;
+        font-size: 1.15rem !important;
+        border-radius: 12px !important;
+        background: #1a1a22 !important;
+        border: 1px solid #2a2a35 !important;
+    }
+    /* Keep icon row horizontal on mobile */
+    div[data-testid="stHorizontalBlock"] {
+        flex-wrap: nowrap !important;
+    }
+    </style>
+    """, unsafe_allow_html=True)
+
+    ic1, ic2, ic3, ic_sp = st.columns([1, 1, 1, 6])
+    with ic1:
+        if st.button("📎", help="File", key="btn_attach"):
             st.session_state.show_uploader = not st.session_state.show_uploader
             st.session_state.show_voice = False
             st.rerun()
-    with bar2:
-        if st.button("🖼️", help="Image only", use_container_width=True, key="btn_pic"):
+    with ic2:
+        if st.button("🖼️", help="Image", key="btn_pic"):
             st.session_state.show_uploader = not st.session_state.show_uploader
             st.session_state.show_voice = False
             st.rerun()
-    with bar3:
-        if st.button("🎤", help="Voice", use_container_width=True, key="btn_voice"):
+    with ic3:
+        if st.button("🎤", help="Voice", key="btn_voice"):
             st.session_state.show_voice = not st.session_state.show_voice
             st.session_state.show_uploader = False
             st.rerun()
