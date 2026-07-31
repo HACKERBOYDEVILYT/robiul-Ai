@@ -25,8 +25,6 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-DEFAULT_API_KEY = "sk-RgX4cJYVY19xrznd5foXVstzRhlKc8V4NyE2kD6rjNtJKwK3"
-
 if "messages" not in st.session_state:
     st.session_state.messages = []
 if "total_messages" not in st.session_state:
@@ -36,10 +34,18 @@ if "start_time" not in st.session_state:
 
 with st.sidebar:
     st.markdown("### ⚙️ Settings")
-    api_key = st.text_input("AgentRouter API Key", value=DEFAULT_API_KEY, type="password")
+    api_key = st.text_input("Groq API Key", type="password", placeholder="gsk_...")
     model = st.selectbox(
         "Model",
-        ["gpt-5", "gpt-5.5", "gpt-5.6", "chatgpt-5.6", "claude-opus-4-6", "deepseek-v3", "glm-5.2", "gpt-4o", "gpt-4o-mini"],
+        [
+            "llama-3.3-70b-versatile",
+            "llama-3.1-8b-instant",
+            "llama-3.1-70b-versatile",
+            "gemma2-9b-it",
+            "mixtral-8x7b-32768",
+            "llama3-70b-8192",
+            "llama3-8b-8192"
+        ],
         index=0
     )
 
@@ -48,12 +54,15 @@ with st.sidebar:
     st.metric("এই সেশনে মোট মেসেজ", st.session_state.total_messages)
     st.caption(f"সেশন শুরু: {st.session_state.start_time}")
 
+    st.markdown("---")
+    st.caption("ফ্রি API Key নাও → [console.groq.com](https://console.groq.com)")
+
     if st.button("🗑️ চ্যাট ক্লিয়ার করো"):
         st.session_state.messages = []
         st.rerun()
 
 st.markdown("# 🤖 Robiul AI")
-st.caption("Powered by AgentRouter")
+st.caption("Powered by Groq")
 
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
@@ -61,7 +70,7 @@ for msg in st.session_state.messages:
 
 if prompt := st.chat_input("কিছু লিখো..."):
     if not api_key:
-        st.error("API Key দাও")
+        st.error("👈 বাম পাশে Groq API Key দাও")
         st.stop()
 
     st.session_state.messages.append({"role": "user", "content": prompt})
@@ -74,25 +83,15 @@ if prompt := st.chat_input("কিছু লিখো..."):
             try:
                 client = OpenAI(
                     api_key=api_key,
-                    base_url="https://agentrouter.org/v1"
+                    base_url="https://api.groq.com/openai/v1"
                 )
                 response = client.chat.completions.create(
                     model=model,
                     messages=st.session_state.messages,
                     temperature=0.7,
                 )
-
-                # নিরাপদভাবে রেসপন্স নেওয়া
-                if hasattr(response, "choices") and len(response.choices) > 0:
-                    reply = response.choices[0].message.content
-                else:
-                    reply = f"অস্বাভাবিক রেসপন্স এসেছে:\n\n{response}"
-
+                reply = response.choices[0].message.content
                 st.markdown(reply)
                 st.session_state.messages.append({"role": "assistant", "content": reply})
-
             except Exception as e:
-                error_msg = str(e)
-                st.error(f"সমস্যা হয়েছে:\n\n{error_msg}")
-                # ডিবাগের জন্য পুরো এরর দেখানো
-                st.code(error_msg)
+                st.error(f"সমস্যা হয়েছে:\n\n{e}")
