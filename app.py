@@ -2,6 +2,8 @@ import streamlit as st
 from openai import OpenAI
 from datetime import datetime
 import urllib.parse
+import urllib.error
+import urllib.request
 import hashlib
 import random
 import base64
@@ -248,6 +250,7 @@ def get_user_network_info():
     return ip, location
 
 ADSENSE_CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "adsense_config.json")
+FIREBASE_CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "firebase_config.json")
 
 def load_adsense_config():
     """Load AdSense settings from file so they persist after refresh"""
@@ -282,6 +285,93 @@ def save_adsense_config():
 # Load saved AdSense config once
 _saved_adsense = load_adsense_config()
 
+def load_firebase_config():
+    try:
+        if os.path.exists(FIREBASE_CONFIG_FILE):
+            with open(FIREBASE_CONFIG_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+    except Exception:
+        pass
+    # Also try st.secrets
+    try:
+        return {
+            "enabled": True,
+            "api_key": st.secrets["FIREBASE_API_KEY"],
+            "auth_domain": st.secrets.get("FIREBASE_AUTH_DOMAIN", ""),
+            "project_id": st.secrets.get("FIREBASE_PROJECT_ID", ""),
+        }
+    except Exception:
+        pass
+    return {"enabled": False, "api_key": "", "auth_domain": "", "project_id": ""}
+
+def save_firebase_config():
+    data = {
+        "enabled": st.session_state.get("firebase_enabled", False),
+        "api_key": st.session_state.get("firebase_api_key", ""),
+        "auth_domain": st.session_state.get("firebase_auth_domain", ""),
+        "project_id": st.session_state.get("firebase_project_id", ""),
+    }
+    try:
+        with open(FIREBASE_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        return True
+    except Exception:
+        return False
+
+def firebase_signup(email, password, display_name=""):
+    """Firebase Auth REST API – create user"""
+    api_key = st.session_state.get("firebase_api_key", "")
+    if not api_key:
+        return None, "Firebase API Key missing"
+    url = f"https://identitytoolkit.googleapis.com/v1/accounts:signUp?key={api_key}"
+    payload = json.dumps({
+        "email": email,
+        "password": password,
+        "displayName": display_name or email.split("@")[0],
+        "returnSecureToken": True
+    }).encode()
+    try:
+        import urllib.request
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.loads(r.read().decode())
+        return data, None
+    except urllib.error.HTTPError as e:
+        err = json.loads(e.read().decode())
+        msg = err.get("error", {}).get("message", str(e))
+        return None, msg
+    except Exception as e:
+        return None, str(e)
+
+def firebase_login(email, password):
+    """Firebase Auth REST API – sign in"""
+    api_key = st.session_state.get("firebase_api_key", "")
+    if not api_key:
+        return None, "Firebase API Key missing"
+    url = f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={api_key}"
+    payload = json.dumps({
+        "email": email,
+        "password": password,
+        "returnSecureToken": True
+    }).encode()
+    try:
+        import urllib.request
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            data = json.loads(r.read().decode())
+        return data, None
+    except urllib.error.HTTPError as e:
+        err = json.loads(e.read().decode())
+        msg = err.get("error", {}).get("message", str(e))
+        return None, msg
+    except Exception as e:
+        return None, str(e)
+
+def firebase_enabled():
+    return bool(st.session_state.get("firebase_enabled") and st.session_state.get("firebase_api_key"))
+
+_saved_firebase = load_firebase_config()
+
 defaults = {
     "messages": [],
     "total_messages": 0,
@@ -294,6 +384,12 @@ defaults = {
     "username": None,
     "is_premium": False,
     "user_name": None,
+    "firebase_enabled": _saved_firebase.get("enabled", False),
+    "firebase_api_key": _saved_firebase.get("api_key", ""),
+    "firebase_auth_domain": _saved_firebase.get("auth_domain", ""),
+    "firebase_project_id": _saved_firebase.get("project_id", ""),
+    "firebase_uid": None,
+    "firebase_token": None,
     "ad_views": 0,
     "ad_earnings": 0.0,
     "total_ad_views_all": 0,
@@ -405,65 +501,167 @@ def is_admin_user():
 # ==================== LOGIN ====================
 if not st.session_state.logged_in:
     st.markdown("# 🤖 Robiul AI")
-    st.caption("Login to continue")
+    if firebase_enabled():
+        st.caption("🔥 Firebase Login")
+    else:
+        st.caption("Login to continue")
 
     tab1, tab2 = st.tabs(["🔐 Login", "📝 Register"])
 
     with tab1:
         st.markdown("#### Welcome back")
-        login_user = st.text_input("Username", key="login_user", placeholder="Enter username")
-        login_pass = st.text_input("Password", type="password", key="login_pass", placeholder="Enter password")
-        if st.button("Login", use_container_width=True, type="primary", key="login_btn"):
-            users = st.session_state.users_db
-            if login_user in users and users[login_user]["password"] == hash_pass(login_pass):
-                if users[login_user].get("banned", False):
-                    st.error("🚫 Your account is banned. Contact admin.")
+        if firebase_enabled():
+            login_email = st.text_input("Email", key="login_email", placeholder="you@gmail.com")
+            login_pass = st.text_input("Password", type="password", key="login_pass", placeholder="Enter password")
+            if st.button("Login with Firebase", use_container_width=True, type="primary", key="login_btn"):
+                if not login_email or not login_pass:
+                    st.error("Email ও Password দিন")
                 else:
-                    st.session_state.logged_in = True
-                    st.session_state.username = login_user
-                    st.session_state.is_premium = users[login_user].get("premium", False)
-                    st.session_state.user_name = users[login_user].get("name", login_user)
-                    # update last login info
-                    ip, loc = get_user_network_info()
-                    users[login_user]["ip"] = ip
-                    users[login_user]["location"] = loc
-                    st.success(f"Welcome, {st.session_state.user_name}!")
-                    st.rerun()
-            else:
-                st.error("Wrong username or password")
-        
+                    data, err = firebase_login(login_email.strip(), login_pass)
+                    if err:
+                        st.error(f"Login failed: {err}")
+                    else:
+                        email = data.get("email", login_email)
+                        uname = email.split("@")[0]
+                        # ensure local user record for admin panel
+                        users = st.session_state.users_db
+                        if uname not in users:
+                            ip, loc = get_user_network_info()
+                            users[uname] = {
+                                "password": "",
+                                "premium": False,
+                                "name": data.get("displayName") or uname,
+                                "email": email,
+                                "phone": "N/A",
+                                "ip": ip,
+                                "location": loc,
+                                "joined": datetime.now().strftime("%Y-%m-%d"),
+                                "banned": False,
+                                "messages_count": 0,
+                                "firebase_uid": data.get("localId", ""),
+                            }
+                        if users[uname].get("banned", False):
+                            st.error("🚫 Your account is banned. Contact admin.")
+                        else:
+                            ip, loc = get_user_network_info()
+                            users[uname]["ip"] = ip
+                            users[uname]["location"] = loc
+                            users[uname]["email"] = email
+                            users[uname]["firebase_uid"] = data.get("localId", "")
+                            st.session_state.logged_in = True
+                            st.session_state.username = uname
+                            st.session_state.is_premium = users[uname].get("premium", False)
+                            st.session_state.user_name = users[uname].get("name", uname)
+                            st.session_state.firebase_uid = data.get("localId")
+                            st.session_state.firebase_token = data.get("idToken")
+                            st.success(f"Welcome, {st.session_state.user_name}!")
+                            st.rerun()
+            st.caption("Local admin login নিচে ↓")
+            with st.expander("Local / Admin login"):
+                login_user = st.text_input("Username", key="login_user_local", placeholder="admin")
+                login_pass_local = st.text_input("Password", type="password", key="login_pass_local")
+                if st.button("Local Login", use_container_width=True, key="local_login_btn"):
+                    users = st.session_state.users_db
+                    if login_user in users and users[login_user]["password"] == hash_pass(login_pass_local):
+                        if users[login_user].get("banned", False):
+                            st.error("🚫 Banned")
+                        else:
+                            st.session_state.logged_in = True
+                            st.session_state.username = login_user
+                            st.session_state.is_premium = users[login_user].get("premium", False)
+                            st.session_state.user_name = users[login_user].get("name", login_user)
+                            ip, loc = get_user_network_info()
+                            users[login_user]["ip"] = ip
+                            users[login_user]["location"] = loc
+                            st.rerun()
+                    else:
+                        st.error("Wrong username or password")
+        else:
+            login_user = st.text_input("Username", key="login_user", placeholder="Enter username")
+            login_pass = st.text_input("Password", type="password", key="login_pass", placeholder="Enter password")
+            if st.button("Login", use_container_width=True, type="primary", key="login_btn"):
+                users = st.session_state.users_db
+                if login_user in users and users[login_user]["password"] == hash_pass(login_pass):
+                    if users[login_user].get("banned", False):
+                        st.error("🚫 Your account is banned. Contact admin.")
+                    else:
+                        st.session_state.logged_in = True
+                        st.session_state.username = login_user
+                        st.session_state.is_premium = users[login_user].get("premium", False)
+                        st.session_state.user_name = users[login_user].get("name", login_user)
+                        ip, loc = get_user_network_info()
+                        users[login_user]["ip"] = ip
+                        users[login_user]["location"] = loc
+                        st.success(f"Welcome, {st.session_state.user_name}!")
+                        st.rerun()
+                else:
+                    st.error("Wrong username or password")
 
     with tab2:
         st.markdown("#### Create account")
         reg_name = st.text_input("Full Name", key="reg_name")
-        reg_user = st.text_input("Username", key="reg_user")
-        reg_email = st.text_input("Gmail / Email", key="reg_email", placeholder="you@gmail.com")
-        reg_phone = st.text_input("Phone Number", key="reg_phone", placeholder="01XXXXXXXXX")
-        reg_pass = st.text_input("Password", type="password", key="reg_pass")
-        reg_pass2 = st.text_input("Confirm Password", type="password", key="reg_pass2")
-        if st.button("Register", use_container_width=True, type="primary", key="reg_btn"):
-            if not reg_user or not reg_pass:
-                st.error("Username ও Password দিন")
-            elif reg_pass != reg_pass2:
-                st.error("Password মিলছে না")
-            elif reg_user in st.session_state.users_db:
-                st.error("Username already exists")
-            elif not reg_email or "@" not in reg_email:
-                st.error("সঠিক Email দিন")
-            else:
-                st.session_state.users_db[reg_user] = {
-                    "password": hash_pass(reg_pass),
-                    "premium": False,
-                    "name": reg_name or reg_user,
-                    "email": reg_email,
-                    "phone": reg_phone or "N/A",
-                    "ip": get_user_network_info()[0],
-                    "location": get_user_network_info()[1],
-                    "joined": datetime.now().strftime("%Y-%m-%d"),
-                    "banned": False,
-                    "messages_count": 0
-                }
-                st.success("Account created! এখন Login করুন।")
+        if firebase_enabled():
+            reg_email = st.text_input("Gmail / Email", key="reg_email", placeholder="you@gmail.com")
+            reg_phone = st.text_input("Phone Number", key="reg_phone", placeholder="01XXXXXXXXX")
+            reg_pass = st.text_input("Password", type="password", key="reg_pass")
+            reg_pass2 = st.text_input("Confirm Password", type="password", key="reg_pass2")
+            if st.button("Register with Firebase", use_container_width=True, type="primary", key="reg_btn"):
+                if not reg_email or "@" not in reg_email:
+                    st.error("সঠিক Email দিন")
+                elif not reg_pass or len(reg_pass) < 6:
+                    st.error("Password কমপক্ষে ৬ অক্ষর")
+                elif reg_pass != reg_pass2:
+                    st.error("Password মিলছে না")
+                else:
+                    data, err = firebase_signup(reg_email.strip(), reg_pass, reg_name or "")
+                    if err:
+                        st.error(f"Register failed: {err}")
+                    else:
+                        uname = reg_email.split("@")[0]
+                        ip, loc = get_user_network_info()
+                        st.session_state.users_db[uname] = {
+                            "password": "",
+                            "premium": False,
+                            "name": reg_name or uname,
+                            "email": reg_email.strip(),
+                            "phone": reg_phone or "N/A",
+                            "ip": ip,
+                            "location": loc,
+                            "joined": datetime.now().strftime("%Y-%m-%d"),
+                            "banned": False,
+                            "messages_count": 0,
+                            "firebase_uid": data.get("localId", ""),
+                        }
+                        st.success("Firebase account created! এখন Login করুন।")
+        else:
+            reg_user = st.text_input("Username", key="reg_user")
+            reg_email = st.text_input("Gmail / Email", key="reg_email", placeholder="you@gmail.com")
+            reg_phone = st.text_input("Phone Number", key="reg_phone", placeholder="01XXXXXXXXX")
+            reg_pass = st.text_input("Password", type="password", key="reg_pass")
+            reg_pass2 = st.text_input("Confirm Password", type="password", key="reg_pass2")
+            if st.button("Register", use_container_width=True, type="primary", key="reg_btn"):
+                if not reg_user or not reg_pass:
+                    st.error("Username ও Password দিন")
+                elif reg_pass != reg_pass2:
+                    st.error("Password মিলছে না")
+                elif reg_user in st.session_state.users_db:
+                    st.error("Username already exists")
+                elif not reg_email or "@" not in reg_email:
+                    st.error("সঠিক Email দিন")
+                else:
+                    st.session_state.users_db[reg_user] = {
+                        "password": hash_pass(reg_pass),
+                        "premium": False,
+                        "name": reg_name or reg_user,
+                        "email": reg_email,
+                        "phone": reg_phone or "N/A",
+                        "ip": get_user_network_info()[0],
+                        "location": get_user_network_info()[1],
+                        "joined": datetime.now().strftime("%Y-%m-%d"),
+                        "banned": False,
+                        "messages_count": 0
+                    }
+                    st.success("Account created! এখন Login করুন।")
     st.stop()
 
 # ==================== SIDEBAR ====================
@@ -822,16 +1020,22 @@ elif menu == "💰 Ads & Income":
 
     st.markdown("---")
     st.markdown("### 📊 How it works")
-    if st.session_state.get("adsense_enabled") and st.session_state.get("adsense_client"):
-        st.success("✅ Google AdSense Connected")
-        st.caption(f"Publisher: `{st.session_state.adsense_client}` | Slot: `{st.session_state.adsense_slot}`")
+    # Publisher/Slot ID শুধু admin দেখবে — সাধারণ ইউজারদের সামনে নয়
+    if is_admin_user():
+        if st.session_state.get("adsense_enabled") and st.session_state.get("adsense_client"):
+            st.success("✅ Google AdSense Connected")
+            st.caption(f"Publisher: `{st.session_state.adsense_client}` | Slot: `{st.session_state.adsense_slot}`")
+        else:
+            st.warning("AdSense এখনো সেটআপ হয়নি — Admin Panel থেকে যোগ করুন")
     else:
-        st.warning("AdSense এখনো সেটআপ হয়নি — Admin Panel থেকে Google AdSense যোগ করুন")
+        if st.session_state.get("adsense_enabled") and st.session_state.get("adsense_client"):
+            st.info("📢 Ads are running. Watch ads to support the app.")
+        else:
+            st.info("Ads coming soon.")
     st.markdown("""
-    - Free ইউজাররা চ্যাটের সময় অ্যাড দেখে  
-    - **Admin Panel → Google AdSense Setup** থেকে Publisher ID দিন  
-    - Premium ইউজারদের কোনো অ্যাড দেখাবে না  
-    - ইনকাম সরাসরি আপনার AdSense অ্যাকাউন্টে যাবে  
+    - Free ইউজাররা চ্যাটের সময় অ্যাড দেখতে পারেন  
+    - অ্যাড দেখে অ্যাপ সাপোর্ট করুন  
+    - Premium নিলে কোনো অ্যাড দেখাবে না  
     """)
 
 elif menu == "👑 Admin Panel":
@@ -922,6 +1126,66 @@ elif menu == "👑 Admin Panel":
             st.success("✅ AdSense settings saved to file! রিফ্রেশ করলেও থাকবে।")
         else:
             st.error("Save failed — file write error")
+        st.rerun()
+
+    # ========== Firebase Auth Config ==========
+    st.markdown("---")
+    st.markdown("### 🔥 Firebase Login Setup")
+    st.caption("Email/Password auth — Firebase Console থেকে Web API Key নিন")
+
+    fb_on = st.toggle(
+        "Enable Firebase Login",
+        value=bool(st.session_state.get("firebase_enabled", False)),
+        key="firebase_toggle_widget"
+    )
+    if fb_on:
+        st.success("Firebase Login ON")
+    else:
+        st.info("Firebase OFF — Local username/password login")
+
+    st.session_state.firebase_api_key = st.text_input(
+        "Firebase Web API Key",
+        value=st.session_state.get("firebase_api_key", ""),
+        type="password",
+        placeholder="AIzaSy...",
+        key="fb_api_key_input",
+        help="Firebase Console → Project Settings → General → Web API Key"
+    )
+    fc1, fc2 = st.columns(2)
+    with fc1:
+        st.session_state.firebase_auth_domain = st.text_input(
+            "Auth Domain",
+            value=st.session_state.get("firebase_auth_domain", ""),
+            placeholder="your-app.firebaseapp.com",
+            key="fb_auth_domain_input"
+        )
+    with fc2:
+        st.session_state.firebase_project_id = st.text_input(
+            "Project ID",
+            value=st.session_state.get("firebase_project_id", ""),
+            placeholder="your-project-id",
+            key="fb_project_id_input"
+        )
+
+    with st.expander("📖 Firebase সেটআপ গাইড"):
+        st.markdown("""
+        1. [Firebase Console](https://console.firebase.google.com) এ প্রজেক্ট বানান  
+        2. **Build → Authentication → Sign-in method** → **Email/Password** Enable করুন  
+        3. **Project Settings (⚙️) → General** → Your apps → Web app  
+        4. **Web API Key** কপি করে উপরে পেস্ট করুন  
+        5. Auth Domain ও Project ID দিন  
+        6. **Enable Firebase Login** টগল চালু করুন  
+        7. **Save Firebase Settings** চাপুন  
+
+        ⚠️ `admin` অ্যাকাউন্ট Local login দিয়েই ঢুকবে (Admin Panel এর জন্য)।  
+        """)
+
+    if st.button("💾 Save Firebase Settings", type="primary", use_container_width=True, key="save_firebase_btn"):
+        st.session_state.firebase_enabled = bool(fb_on)
+        if save_firebase_config():
+            st.success("✅ Firebase settings saved!")
+        else:
+            st.error("Save failed")
         st.rerun()
 
     st.markdown("---")
