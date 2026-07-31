@@ -2,6 +2,7 @@ import streamlit as st
 from openai import OpenAI
 from datetime import datetime
 import urllib.parse
+import io
 
 st.set_page_config(
     page_title="Robiul AI",
@@ -100,10 +101,32 @@ if "model" not in st.session_state:
     st.session_state.model = "llama-3.3-70b-versatile"
 if "admin_logged_in" not in st.session_state:
     st.session_state.admin_logged_in = False
-if "mode" not in st.session_state:
-    st.session_state.mode = "Chat"
 
 api_key = get_api_key()
+
+def get_client():
+    return OpenAI(api_key=api_key, base_url="https://api.groq.com/openai/v1")
+
+def transcribe_audio(audio_file):
+    """Groq Whisper দিয়ে অডিও থেকে টেক্সট"""
+    client = get_client()
+    transcription = client.audio.transcriptions.create(
+        model="whisper-large-v3",
+        file=audio_file,
+        language="bn"  # বাংলা প্রায়োরিটি, ইংরেজিও চলবে
+    )
+    return transcription.text
+
+def chat_reply(user_text):
+    """AI থেকে উত্তর নেওয়া"""
+    client = get_client()
+    messages = st.session_state.messages + [{"role": "user", "content": user_text}]
+    response = client.chat.completions.create(
+        model=st.session_state.model,
+        messages=messages,
+        temperature=0.7,
+    )
+    return response.choices[0].message.content
 
 # ==================== Sidebar ====================
 with st.sidebar:
@@ -166,20 +189,84 @@ with st.sidebar:
 
 # ==================== Main ====================
 st.markdown("# 🤖 Robiul AI")
-st.caption("Chat + Image Generator")
+st.caption("Chat • Voice • Image • File")
 
-# Mode selector
 mode = st.radio("Mode", ["Chat", "Image Generator"], horizontal=True, label_visibility="collapsed")
-st.session_state.mode = mode
 
 if mode == "Chat":
+    # ----- Chat History -----
     for msg in st.session_state.messages:
         with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
+            if msg.get("type") == "image":
+                st.image(msg["content"], use_container_width=True)
+            else:
+                st.markdown(msg["content"])
 
-    if prompt := st.chat_input("Type your message..."):
+    # ----- Extra Inputs: File + Mic -----
+    with st.expander("📎 File / 🎤 Voice", expanded=False):
+        col_a, col_b = st.columns(2)
+
+        with col_a:
+            uploaded_file = st.file_uploader(
+                "Gallery / File",
+                type=["png", "jpg", "jpeg", "webp", "gif", "pdf", "txt"],
+                label_visibility="collapsed"
+            )
+            if uploaded_file:
+                if uploaded_file.type.startswith("image/"):
+                    st.image(uploaded_file, caption="Selected image", use_container_width=True)
+                    if st.button("Send Image", use_container_width=True):
+                        # ছবি চ্যাটে দেখাও
+                        st.session_state.messages.append({
+                            "role": "user",
+                            "content": uploaded_file,
+                            "type": "image"
+                        })
+                        st.session_state.total_messages += 1
+                        # AI কে বলো ছবি এসেছে
+                        reply = chat_reply("User sent an image. Please respond politely and ask what they want to know about it.")
+                        st.session_state.messages.append({"role": "assistant", "content": reply})
+                        st.rerun()
+                else:
+                    st.info(f"File ready: {uploaded_file.name}")
+                    if st.button("Send File", use_container_width=True):
+                        st.session_state.messages.append({
+                            "role": "user",
+                            "content": f"📄 Sent a file: **{uploaded_file.name}**"
+                        })
+                        st.session_state.total_messages += 1
+                        reply = chat_reply(f"User sent a file named {uploaded_file.name}. Acknowledge it.")
+                        st.session_state.messages.append({"role": "assistant", "content": reply})
+                        st.rerun()
+
+        with col_b:
+            st.markdown("**🎤 Voice Message**")
+            audio_data = st.audio_input("Record your voice")
+            if audio_data is not None:
+                st.audio(audio_data)
+                if st.button("Send Voice", use_container_width=True, type="primary"):
+                    if not api_key:
+                        st.error("API Key missing")
+                    else:
+                        with st.spinner("Listening & converting..."):
+                            try:
+                                # Whisper transcription
+                                text = transcribe_audio(audio_data)
+                                st.success(f"You said: {text}")
+
+                                st.session_state.messages.append({"role": "user", "content": f"🎤 {text}"})
+                                st.session_state.total_messages += 1
+
+                                reply = chat_reply(text)
+                                st.session_state.messages.append({"role": "assistant", "content": reply})
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Voice error: {e}")
+
+    # ----- Normal Text Chat -----
+    if prompt := st.chat_input("Type message or use Voice/File above..."):
         if not api_key:
-            st.error("⚠️ API Key missing. Admin must set GROQ_API_KEY in Secrets.")
+            st.error("⚠️ API Key missing in Secrets")
             st.stop()
 
         st.session_state.messages.append({"role": "user", "content": prompt})
@@ -191,29 +278,20 @@ if mode == "Chat":
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:
-                    client = OpenAI(
-                        api_key=api_key,
-                        base_url="https://api.groq.com/openai/v1"
-                    )
-                    response = client.chat.completions.create(
-                        model=st.session_state.model,
-                        messages=st.session_state.messages,
-                        temperature=0.7,
-                    )
-                    reply = response.choices[0].message.content
+                    reply = chat_reply(prompt)
                     st.markdown(reply)
                     st.session_state.messages.append({"role": "assistant", "content": reply})
                 except Exception as e:
-                    st.error(f"Error:\n\n{e}")
+                    st.error(f"Error: {e}")
 
 else:
     # ========== IMAGE GENERATOR ==========
     st.markdown("### 🎨 Image Generator")
-    st.caption("Flux model • High quality • Good for faces")
+    st.caption("Flux model • Enhanced faces")
 
     prompt = st.text_area(
         "Describe the image",
-        placeholder="Example: A beautiful young woman with detailed face, soft lighting, 8k, ultra realistic",
+        placeholder="A beautiful woman with detailed face, soft lighting, 8k, ultra realistic",
         height=100
     )
 
@@ -223,28 +301,21 @@ else:
     with col2:
         height = st.selectbox("Height", [1024, 1280, 1536], index=0)
     with col3:
-        enhance = st.checkbox("Enhance / Upscale", value=True)
+        enhance = st.checkbox("Enhance Face", value=True)
 
     if st.button("🚀 Generate Image", use_container_width=True, type="primary"):
         if not prompt.strip():
-            st.warning("Please write a description first")
+            st.warning("Write a description first")
         else:
-            with st.spinner("Generating high quality image... (10-20 sec)"):
-                # Enhance prompt for better faces
+            with st.spinner("Generating... (10-20 sec)"):
                 final_prompt = prompt
                 if enhance:
-                    final_prompt += ", highly detailed face, perfect eyes, sharp focus, 8k resolution, ultra realistic, professional photography"
-
+                    final_prompt += ", highly detailed face, perfect eyes, sharp focus, 8k, ultra realistic"
                 encoded = urllib.parse.quote(final_prompt)
-                # Pollinations with Flux - good quality
-                image_url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&model=flux&nologo=true&enhance=true&seed={datetime.now().second}"
-
+                image_url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&model=flux&nologo=true&enhance=true"
                 try:
-                    st.image(image_url, use_container_width=True, caption=prompt[:80])
-                    st.success("Image generated!")
-                    st.markdown(f"[Download Image]({image_url})")
+                    st.image(image_url, use_container_width=True)
+                    st.success("Done!")
+                    st.markdown(f"[Download]({image_url})")
                 except Exception as e:
-                    st.error(f"Failed to generate: {e}")
-
-    st.markdown("---")
-    st.info("💡 **Tips for perfect face:**\n- Write detailed description of face\n- Add words like: detailed face, perfect eyes, sharp focus, 8k\n- Use Enhance checkbox")
+                    st.error(f"Failed: {e}")
