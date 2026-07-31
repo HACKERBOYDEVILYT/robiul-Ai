@@ -232,7 +232,8 @@ def show_ad():
             st.rerun()
 
 def is_admin_user():
-    return st.session_state.username == "admin" or st.session_state.admin_logged_in
+    # শুধু admin ইউজারই Admin Panel পাবে — অন্য কেউ নয়
+    return st.session_state.username == "admin"
 
 # ==================== LOGIN ====================
 if not st.session_state.logged_in:
@@ -262,7 +263,7 @@ if not st.session_state.logged_in:
                     st.rerun()
             else:
                 st.error("Wrong username or password")
-        st.caption("Demo: `demo` / `demo123`  |  Admin: `admin` / `robiul123`")
+        
 
     with tab2:
         st.markdown("#### Create account")
@@ -785,21 +786,3 @@ elif menu == "⚙️ Settings":
     else:
         st.info("মডেল চেঞ্জ করতে Premium লাগবে।")
         st.write(f"Current: `{st.session_state.model}`")
-
-    st.markdown("---")
-    st.markdown("### Admin Unlock")
-    if not st.session_state.admin_logged_in:
-        pwd = st.text_input("Admin Password", type="password", key="set_admin_pwd")
-        if st.button("Unlock Admin Panel"):
-            if pwd == ADMIN_PASSWORD:
-                st.session_state.admin_logged_in = True
-                st.success("Admin unlocked — sidebar-এ Admin Panel দেখাবে")
-                st.rerun()
-            else:
-                st.error("Wrong password")
-    else:
-        st.success("Admin access ON")
-        st.write(f"API: {'Connected ✓' if api_key else 'Missing ❌'}")
-        if st.button("Lock Admin"):
-            st.session_state.admin_logged_in = False
-            st.rerun()
