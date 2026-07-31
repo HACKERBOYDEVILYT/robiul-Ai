@@ -5,6 +5,8 @@ import urllib.parse
 import hashlib
 import random
 import base64
+import json
+import os
 
 st.set_page_config(
     page_title="Robiul AI",
@@ -245,6 +247,41 @@ def get_user_network_info():
     location = get_location_from_ip(ip)
     return ip, location
 
+ADSENSE_CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "adsense_config.json")
+
+def load_adsense_config():
+    """Load AdSense settings from file so they persist after refresh"""
+    try:
+        if os.path.exists(ADSENSE_CONFIG_FILE):
+            with open(ADSENSE_CONFIG_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+    except Exception:
+        pass
+    return {
+        "adsense_enabled": False,
+        "adsense_client": "",
+        "adsense_slot": "",
+        "adsense_format": "auto",
+    }
+
+def save_adsense_config():
+    """Save AdSense settings to file"""
+    data = {
+        "adsense_enabled": st.session_state.get("adsense_enabled", False),
+        "adsense_client": st.session_state.get("adsense_client", ""),
+        "adsense_slot": st.session_state.get("adsense_slot", ""),
+        "adsense_format": st.session_state.get("adsense_format", "auto"),
+    }
+    try:
+        with open(ADSENSE_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        return True
+    except Exception:
+        return False
+
+# Load saved AdSense config once
+_saved_adsense = load_adsense_config()
+
 defaults = {
     "messages": [],
     "total_messages": 0,
@@ -262,11 +299,10 @@ defaults = {
     "total_ad_views_all": 0,
     "users_db": DEMO_USERS.copy(),
     "ref_image": None,
-    # Google AdSense settings (admin configures)
-    "adsense_enabled": False,
-    "adsense_client": "",      # ca-pub-XXXXXXXXXXXXXXXX
-    "adsense_slot": "",        # ad slot id
-    "adsense_format": "auto",  # auto / rectangle / horizontal
+    "adsense_enabled": _saved_adsense.get("adsense_enabled", False),
+    "adsense_client": _saved_adsense.get("adsense_client", ""),
+    "adsense_slot": _saved_adsense.get("adsense_slot", ""),
+    "adsense_format": _saved_adsense.get("adsense_format", "auto"),
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -824,62 +860,68 @@ elif menu == "👑 Admin Panel":
     # ========== Google AdSense Config ==========
     st.markdown("---")
     st.markdown("### 📢 Google AdSense Setup")
-    st.caption("এখানে আপনার AdSense Publisher ID ও Ad Slot দিলে Free ইউজারদের রিয়েল অ্যাড দেখাবে")
+    st.caption("সেভ করলে ফাইলে জমা থাকবে — পেজ রিফ্রেশের পরেও হারাবে না")
+
+    # Show current saved status
+    if st.session_state.get("adsense_enabled") and st.session_state.get("adsense_client"):
+        st.success(f"✅ Saved & ON | `{st.session_state.adsense_client}`")
+    elif st.session_state.get("adsense_client"):
+        st.warning("ID আছে কিন্তু Enable বন্ধ")
+    else:
+        st.info("এখনো AdSense সেটআপ হয়নি")
 
     adsense_on = st.toggle(
         "Enable Google AdSense",
-        value=st.session_state.get("adsense_enabled", False),
-        key="adsense_toggle"
+        value=bool(st.session_state.get("adsense_enabled", False)),
+        key="adsense_toggle_widget"
     )
-    st.session_state.adsense_enabled = adsense_on
-
-    if adsense_on:
-        st.success("AdSense ON — Free users will see real ads")
-    else:
-        st.info("AdSense OFF — Demo ads দেখাবে")
 
     ac1, ac2 = st.columns(2)
     with ac1:
-        st.session_state.adsense_client = st.text_input(
+        client_val = st.text_input(
             "Publisher ID (ca-pub-...)",
             value=st.session_state.get("adsense_client", ""),
             placeholder="ca-pub-1234567890123456",
-            help="AdSense → Account → Account information → Publisher ID"
+            key="adsense_client_input",
+            help="AdSense → Account → Publisher ID"
         )
     with ac2:
-        st.session_state.adsense_slot = st.text_input(
+        slot_val = st.text_input(
             "Ad Slot ID",
             value=st.session_state.get("adsense_slot", ""),
             placeholder="1234567890",
-            help="AdSense → Ads → By ad unit → Ad unit → Ad slot ID"
+            key="adsense_slot_input",
+            help="AdSense → Ads → Ad unit → Slot ID"
         )
 
-    st.session_state.adsense_format = st.selectbox(
-        "Ad Format",
-        ["auto", "rectangle", "horizontal", "vertical"],
-        index=["auto", "rectangle", "horizontal", "vertical"].index(
-            st.session_state.get("adsense_format", "auto")
-        ) if st.session_state.get("adsense_format", "auto") in ["auto", "rectangle", "horizontal", "vertical"] else 0
-    )
+    formats = ["auto", "rectangle", "horizontal", "vertical"]
+    cur_fmt = st.session_state.get("adsense_format", "auto")
+    fmt_idx = formats.index(cur_fmt) if cur_fmt in formats else 0
+    format_val = st.selectbox("Ad Format", formats, index=fmt_idx, key="adsense_format_input")
 
     with st.expander("📖 কিভাবে AdSense সেটআপ করবেন?"):
         st.markdown("""
         1. [Google AdSense](https://www.google.com/adsense) এ অ্যাকাউন্ট খুলুন  
         2. আপনার ওয়েবসাইট/ডোমেইন ভেরিফাই করুন  
-        3. **Ads → By ad unit → New ad unit** থেকে একটি Ad Unit বানান  
-        4. **Publisher ID** (`ca-pub-XXXXXXXX`) কপি করে উপরে পেস্ট করুন  
-        5. **Ad Slot ID** কপি করে পেস্ট করুন  
-        6. **Enable Google AdSense** টগল চালু করুন  
-        7. Save / Rerun — Free ইউজারদের চ্যাটে রিয়েল অ্যাড আসবে  
+        3. **Ads → By ad unit → New ad unit** থেকে Ad Unit বানান  
+        4. **Publisher ID** (`ca-pub-XXXXXXXX`) উপরে পেস্ট করুন  
+        5. **Ad Slot ID** পেস্ট করুন  
+        6. **Enable** টগল চালু করুন  
+        7. **💾 Save AdSense Settings** বাটনে চাপুন  
 
-        ⚠️ **নোট:**  
-        - Streamlit Cloud / custom domain এ AdSense কাজ করতে ডোমেইন AdSense-এ অ্যাপ্রুভড থাকতে হবে  
-        - লোকালহোস্টে সাধারণত অ্যাড লোড হয় না  
-        - Premium ইউজারদের কখনো অ্যাড দেখাবে না  
+        ⚠️ লোকালহোস্টে অ্যাড লোড নাও হতে পারে। লাইভ ডোমেইনে কাজ করবে।  
+        Premium ইউজারদের অ্যাড দেখাবে না।  
         """)
 
-    if st.button("💾 Save AdSense Settings", type="primary", use_container_width=True):
-        st.success("AdSense settings saved!")
+    if st.button("💾 Save AdSense Settings", type="primary", use_container_width=True, key="save_adsense_btn"):
+        st.session_state.adsense_enabled = bool(adsense_on)
+        st.session_state.adsense_client = (client_val or "").strip()
+        st.session_state.adsense_slot = (slot_val or "").strip()
+        st.session_state.adsense_format = format_val
+        if save_adsense_config():
+            st.success("✅ AdSense settings saved to file! রিফ্রেশ করলেও থাকবে।")
+        else:
+            st.error("Save failed — file write error")
         st.rerun()
 
     st.markdown("---")
