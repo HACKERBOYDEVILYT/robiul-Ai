@@ -1,6 +1,7 @@
 import streamlit as st
 from openai import OpenAI
 from datetime import datetime
+import urllib.parse
 
 st.set_page_config(
     page_title="Robiul AI",
@@ -9,7 +10,7 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# ==================== কাস্টম CSS ====================
+# ==================== CSS ====================
 st.markdown("""
 <style>
     .stApp {
@@ -22,7 +23,6 @@ st.markdown("""
         -webkit-text-fill-color: transparent;
         animation: shine 4s linear infinite;
         font-weight: 800 !important;
-        letter-spacing: -0.5px;
     }
     @keyframes shine {
         to { background-position: 200% center; }
@@ -37,13 +37,8 @@ st.markdown("""
         background: linear-gradient(90deg, #a78bfa, #22d3ee);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
-        margin-bottom: 0.3rem;
     }
-    .admin-sub {
-        font-size: 0.8rem;
-        color: #6b7280;
-        margin-bottom: 1.2rem;
-    }
+    .admin-sub { font-size: 0.8rem; color: #6b7280; margin-bottom: 1rem; }
     .metric-box {
         background: linear-gradient(135deg, #1e1b4b 0%, #0f172a 100%);
         border: 1px solid #312e81;
@@ -52,16 +47,8 @@ st.markdown("""
         text-align: center;
         margin-bottom: 12px;
     }
-    .metric-value {
-        font-size: 1.8rem;
-        font-weight: 700;
-        color: #22d3ee;
-    }
-    .metric-label {
-        font-size: 0.75rem;
-        color: #94a3b8;
-        margin-top: 2px;
-    }
+    .metric-value { font-size: 1.8rem; font-weight: 700; color: #22d3ee; }
+    .metric-label { font-size: 0.75rem; color: #94a3b8; }
     .status-on {
         display: inline-block;
         background: rgba(34, 197, 94, 0.15);
@@ -70,7 +57,7 @@ st.markdown("""
         padding: 4px 10px;
         border-radius: 20px;
         border: 1px solid rgba(34, 197, 94, 0.3);
-        margin-bottom: 12px;
+        margin-bottom: 10px;
     }
     .status-off {
         display: inline-block;
@@ -80,18 +67,11 @@ st.markdown("""
         padding: 4px 10px;
         border-radius: 20px;
         border: 1px solid rgba(239, 68, 68, 0.3);
-        margin-bottom: 12px;
-    }
-    .stTextInput > div > div > input {
-        background: #12121a !important;
-        border: 1px solid #2a2a3a !important;
-        border-radius: 10px !important;
-        color: #e2e8f0 !important;
+        margin-bottom: 10px;
     }
     .stButton > button {
         border-radius: 10px !important;
         font-weight: 600 !important;
-        border: none !important;
     }
     div[data-testid="stChatMessage"] {
         background: #16161f;
@@ -101,10 +81,9 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# ==================== কনফিগ ====================
+# ==================== Config ====================
 ADMIN_PASSWORD = "robiul123"
 
-# API Key Streamlit Secrets থেকে নেবে (সব ইউজারের জন্য এক)
 def get_api_key():
     try:
         return st.secrets["GROQ_API_KEY"]
@@ -121,17 +100,18 @@ if "model" not in st.session_state:
     st.session_state.model = "llama-3.3-70b-versatile"
 if "admin_logged_in" not in st.session_state:
     st.session_state.admin_logged_in = False
+if "mode" not in st.session_state:
+    st.session_state.mode = "Chat"
 
 api_key = get_api_key()
 
-# ==================== সাইডবার ====================
+# ==================== Sidebar ====================
 with st.sidebar:
     st.markdown('<div class="admin-title">⚡ Robiul Admin</div>', unsafe_allow_html=True)
     st.markdown('<div class="admin-sub">Control Panel</div>', unsafe_allow_html=True)
 
     if not st.session_state.admin_logged_in:
         st.markdown('<div class="status-off">● Locked</div>', unsafe_allow_html=True)
-        st.markdown("#### 🔑 Login")
         password = st.text_input("Password", type="password", placeholder="Admin password", label_visibility="collapsed")
         if st.button("Unlock Panel", use_container_width=True):
             if password == ADMIN_PASSWORD:
@@ -148,16 +128,14 @@ with st.sidebar:
             <div class="metric-label">Messages this session</div>
         </div>
         """, unsafe_allow_html=True)
-        st.caption(f"Started: {st.session_state.start_time}")
 
         st.markdown("---")
         st.markdown("#### 🧠 AI Settings")
 
-        # API Key স্ট্যাটাস
         if api_key:
-            st.success("API Key connected ✓")
+            st.success("Groq API connected ✓")
         else:
-            st.error("API Key missing! Secrets-এ সেট করো")
+            st.error("API Key missing in Secrets")
 
         models = [
             "llama-3.3-70b-versatile",
@@ -172,7 +150,7 @@ with st.sidebar:
             idx = models.index(st.session_state.model)
         except:
             idx = 0
-        st.session_state.model = st.selectbox("Model", models, index=idx)
+        st.session_state.model = st.selectbox("Chat Model", models, index=idx)
 
         st.markdown("---")
         col1, col2 = st.columns(2)
@@ -186,42 +164,87 @@ with st.sidebar:
                 st.session_state.admin_logged_in = False
                 st.rerun()
 
-        st.markdown("---")
-        st.caption("Key সেট করতে: Manage app → Settings → Secrets")
-
-# ==================== মেইন চ্যাট ====================
+# ==================== Main ====================
 st.markdown("# 🤖 Robiul AI")
-st.caption("Powered by Groq • Fast & Free")
+st.caption("Chat + Image Generator")
 
-for msg in st.session_state.messages:
-    with st.chat_message(msg["role"]):
-        st.markdown(msg["content"])
+# Mode selector
+mode = st.radio("Mode", ["Chat", "Image Generator"], horizontal=True, label_visibility="collapsed")
+st.session_state.mode = mode
 
-if prompt := st.chat_input("Type your message..."):
-    if not api_key:
-        st.error("⚠️ API Key সেট করা নেই। Admin → Streamlit Secrets-এ GROQ_API_KEY যোগ করো।")
-        st.stop()
+if mode == "Chat":
+    for msg in st.session_state.messages:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
 
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    st.session_state.total_messages += 1
+    if prompt := st.chat_input("Type your message..."):
+        if not api_key:
+            st.error("⚠️ API Key missing. Admin must set GROQ_API_KEY in Secrets.")
+            st.stop()
 
-    with st.chat_message("user"):
-        st.markdown(prompt)
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        st.session_state.total_messages += 1
 
-    with st.chat_message("assistant"):
-        with st.spinner("Thinking..."):
-            try:
-                client = OpenAI(
-                    api_key=api_key,
-                    base_url="https://api.groq.com/openai/v1"
-                )
-                response = client.chat.completions.create(
-                    model=st.session_state.model,
-                    messages=st.session_state.messages,
-                    temperature=0.7,
-                )
-                reply = response.choices[0].message.content
-                st.markdown(reply)
-                st.session_state.messages.append({"role": "assistant", "content": reply})
-            except Exception as e:
-                st.error(f"Error:\n\n{e}")
+        with st.chat_message("user"):
+            st.markdown(prompt)
+
+        with st.chat_message("assistant"):
+            with st.spinner("Thinking..."):
+                try:
+                    client = OpenAI(
+                        api_key=api_key,
+                        base_url="https://api.groq.com/openai/v1"
+                    )
+                    response = client.chat.completions.create(
+                        model=st.session_state.model,
+                        messages=st.session_state.messages,
+                        temperature=0.7,
+                    )
+                    reply = response.choices[0].message.content
+                    st.markdown(reply)
+                    st.session_state.messages.append({"role": "assistant", "content": reply})
+                except Exception as e:
+                    st.error(f"Error:\n\n{e}")
+
+else:
+    # ========== IMAGE GENERATOR ==========
+    st.markdown("### 🎨 Image Generator")
+    st.caption("Flux model • High quality • Good for faces")
+
+    prompt = st.text_area(
+        "Describe the image",
+        placeholder="Example: A beautiful young woman with detailed face, soft lighting, 8k, ultra realistic",
+        height=100
+    )
+
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        width = st.selectbox("Width", [1024, 1280, 1536], index=0)
+    with col2:
+        height = st.selectbox("Height", [1024, 1280, 1536], index=0)
+    with col3:
+        enhance = st.checkbox("Enhance / Upscale", value=True)
+
+    if st.button("🚀 Generate Image", use_container_width=True, type="primary"):
+        if not prompt.strip():
+            st.warning("Please write a description first")
+        else:
+            with st.spinner("Generating high quality image... (10-20 sec)"):
+                # Enhance prompt for better faces
+                final_prompt = prompt
+                if enhance:
+                    final_prompt += ", highly detailed face, perfect eyes, sharp focus, 8k resolution, ultra realistic, professional photography"
+
+                encoded = urllib.parse.quote(final_prompt)
+                # Pollinations with Flux - good quality
+                image_url = f"https://image.pollinations.ai/prompt/{encoded}?width={width}&height={height}&model=flux&nologo=true&enhance=true&seed={datetime.now().second}"
+
+                try:
+                    st.image(image_url, use_container_width=True, caption=prompt[:80])
+                    st.success("Image generated!")
+                    st.markdown(f"[Download Image]({image_url})")
+                except Exception as e:
+                    st.error(f"Failed to generate: {e}")
+
+    st.markdown("---")
+    st.info("💡 **Tips for perfect face:**\n- Write detailed description of face\n- Add words like: detailed face, perfect eyes, sharp focus, 8k\n- Use Enhance checkbox")
