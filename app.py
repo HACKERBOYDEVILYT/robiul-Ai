@@ -108,12 +108,7 @@ st.markdown("""
 # ==================== Config ====================
 ADMIN_PASSWORD = "robiul123"
 
-# Fake IP/Location pools for demo (real app would use request headers / geo API)
-FAKE_IPS = ["103.112.xx.xx", "202.84.xx.xx", "27.147.xx.xx", "114.130.xx.xx", "49.0.xx.xx"]
-FAKE_LOCATIONS = [
-    "Dhaka, Bangladesh", "Chittagong, Bangladesh", "Sylhet, Bangladesh",
-    "Rajshahi, Bangladesh", "Khulna, Bangladesh", "Rangpur, Bangladesh"
-]
+
 
 DEMO_USERS = {
     "admin": {
@@ -147,11 +142,69 @@ def get_api_key():
     except:
         return None
 
-def random_ip():
-    return random.choice(FAKE_IPS).replace("xx", str(random.randint(10, 250)))
+def get_client_ip():
+    """Try to get real client IP from Streamlit headers / public API"""
+    # 1) Streamlit context headers (Streamlit Cloud / reverse proxy)
+    try:
+        if hasattr(st, "context") and hasattr(st.context, "headers"):
+            headers = st.context.headers
+            header_map = {str(k).lower(): v for k, v in dict(headers).items()}
+            for key in ["x-forwarded-for", "x-real-ip", "cf-connecting-ip", "true-client-ip", "x-client-ip"]:
+                if key in header_map and header_map[key]:
+                    ip = str(header_map[key]).split(",")[0].strip()
+                    if ip and ip not in ("127.0.0.1", "::1"):
+                        return ip
+            if "remote-addr" in header_map and header_map["remote-addr"]:
+                ip = str(header_map["remote-addr"]).strip()
+                if ip and ip not in ("127.0.0.1", "::1"):
+                    return ip
+    except Exception:
+        pass
 
-def random_location():
-    return random.choice(FAKE_LOCATIONS)
+    # 2) Public outbound IP
+    for api in ["https://api.ipify.org", "https://ifconfig.me/ip"]:
+        try:
+            import urllib.request
+            with urllib.request.urlopen(api, timeout=4) as r:
+                ip = r.read().decode().strip()
+                if ip:
+                    return ip
+        except Exception:
+            continue
+    return "Unknown"
+
+
+def get_location_from_ip(ip):
+    """Get city/country from IP using free geo API"""
+    if not ip or ip in ("Unknown", "127.0.0.1", "localhost", "::1"):
+        return "Localhost / Unknown"
+    try:
+        import urllib.request
+        import json
+        url = f"http://ip-api.com/json/{ip}?fields=status,message,country,regionName,city,isp,query"
+        req = urllib.request.Request(url, headers={"User-Agent": "RobiulAI/1.0"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            data = json.loads(r.read().decode())
+        if data.get("status") == "success":
+            city = data.get("city") or ""
+            region = data.get("regionName") or ""
+            country = data.get("country") or ""
+            isp = data.get("isp") or ""
+            parts = [p for p in [city, region, country] if p]
+            loc = ", ".join(parts) if parts else "Unknown"
+            if isp:
+                loc = f"{loc} ({isp})"
+            return loc
+        return f"Lookup failed: {data.get('message', 'Unknown')}"
+    except Exception:
+        return "Lookup error"
+
+
+def get_user_network_info():
+    """Returns (ip, location) – best effort real data"""
+    ip = get_client_ip()
+    location = get_location_from_ip(ip)
+    return ip, location
 
 defaults = {
     "messages": [],
@@ -169,7 +222,12 @@ defaults = {
     "ad_earnings": 0.0,
     "total_ad_views_all": 0,
     "users_db": DEMO_USERS.copy(),
-    "ref_image": None,  # for image gen own pic
+    "ref_image": None,
+    # Google AdSense settings (admin configures)
+    "adsense_enabled": False,
+    "adsense_client": "",      # ca-pub-XXXXXXXXXXXXXXXX
+    "adsense_slot": "",        # ad slot id
+    "adsense_format": "auto",  # auto / rectangle / horizontal
 }
 for k, v in defaults.items():
     if k not in st.session_state:
@@ -209,10 +267,44 @@ def chat_reply(user_text):
 def show_ad():
     if st.session_state.is_premium:
         return
+
+    # ----- Real Google AdSense (if admin enabled) -----
+    if st.session_state.get("adsense_enabled") and st.session_state.get("adsense_client"):
+        client = st.session_state.adsense_client.strip()
+        slot = st.session_state.get("adsense_slot", "").strip()
+        fmt = st.session_state.get("adsense_format", "auto")
+
+        adsense_html = f"""
+        <div style="text-align:center; margin:12px 0; padding:8px; background:#16161f; border-radius:12px; border:1px solid #1f1f2e;">
+            <div style="font-size:0.65rem; color:#6b7280; text-transform:uppercase; letter-spacing:1px; margin-bottom:6px;">Advertisement</div>
+            <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={client}"
+                 crossorigin="anonymous"></script>
+            <ins class="adsbygoogle"
+                 style="display:block"
+                 data-ad-client="{client}"
+                 data-ad-slot="{slot}"
+                 data-ad-format="{fmt}"
+                 data-full-width-responsive="true"></ins>
+            <script>
+                 (adsbygoogle = window.adsbygoogle || []).push({{}});
+            </script>
+        </div>
+        """
+        try:
+            import streamlit.components.v1 as components
+            components.html(adsense_html, height=120)
+        except Exception:
+            st.markdown(adsense_html, unsafe_allow_html=True)
+
+        st.session_state.ad_views += 1
+        st.session_state.total_ad_views_all += 1
+        return
+
+    # ----- Fallback demo ads (when AdSense not configured) -----
     ad = random.choice(ADS)
     st.markdown(f"""
     <div class="ad-box">
-        <div class="ad-label">Sponsored</div>
+        <div class="ad-label">Sponsored (Demo)</div>
         <div style="font-size:1.05rem; font-weight:700; color:#e5e7eb; margin-bottom:4px;">{ad['title']}</div>
         <div style="font-size:0.85rem; color:#94a3b8; margin-bottom:10px;">{ad['desc']}</div>
     </div>
@@ -257,8 +349,9 @@ if not st.session_state.logged_in:
                     st.session_state.is_premium = users[login_user].get("premium", False)
                     st.session_state.user_name = users[login_user].get("name", login_user)
                     # update last login info
-                    users[login_user]["ip"] = random_ip()
-                    users[login_user]["location"] = random_location()
+                    ip, loc = get_user_network_info()
+                    users[login_user]["ip"] = ip
+                    users[login_user]["location"] = loc
                     st.success(f"Welcome, {st.session_state.user_name}!")
                     st.rerun()
             else:
@@ -289,8 +382,8 @@ if not st.session_state.logged_in:
                     "name": reg_name or reg_user,
                     "email": reg_email,
                     "phone": reg_phone or "N/A",
-                    "ip": random_ip(),
-                    "location": random_location(),
+                    "ip": get_user_network_info()[0],
+                    "location": get_user_network_info()[1],
                     "joined": datetime.now().strftime("%Y-%m-%d"),
                     "banned": False,
                     "messages_count": 0
@@ -622,11 +715,16 @@ elif menu == "💰 Ads & Income":
 
     st.markdown("---")
     st.markdown("### 📊 How it works")
+    if st.session_state.get("adsense_enabled") and st.session_state.get("adsense_client"):
+        st.success("✅ Google AdSense Connected")
+        st.caption(f"Publisher: `{st.session_state.adsense_client}` | Slot: `{st.session_state.adsense_slot}`")
+    else:
+        st.warning("AdSense এখনো সেটআপ হয়নি — Admin Panel থেকে Google AdSense যোগ করুন")
     st.markdown("""
     - Free ইউজাররা চ্যাটের সময় অ্যাড দেখে  
-    - **View** → ~$0.005  
-    - **Click** → ~$0.02  
-    - রিয়েল অ্যাড (AdSense/Meta) পরে কানেক্ট করা যাবে  
+    - **Admin Panel → Google AdSense Setup** থেকে Publisher ID দিন  
+    - Premium ইউজারদের কোনো অ্যাড দেখাবে না  
+    - ইনকাম সরাসরি আপনার AdSense অ্যাকাউন্টে যাবে  
     """)
 
 elif menu == "👑 Admin Panel":
@@ -652,8 +750,78 @@ elif menu == "👑 Admin Panel":
     with m4:
         st.metric("Ad Earnings", f"${st.session_state.ad_earnings:.2f}")
 
+    # ========== Google AdSense Config ==========
+    st.markdown("---")
+    st.markdown("### 📢 Google AdSense Setup")
+    st.caption("এখানে আপনার AdSense Publisher ID ও Ad Slot দিলে Free ইউজারদের রিয়েল অ্যাড দেখাবে")
+
+    adsense_on = st.toggle(
+        "Enable Google AdSense",
+        value=st.session_state.get("adsense_enabled", False),
+        key="adsense_toggle"
+    )
+    st.session_state.adsense_enabled = adsense_on
+
+    if adsense_on:
+        st.success("AdSense ON — Free users will see real ads")
+    else:
+        st.info("AdSense OFF — Demo ads দেখাবে")
+
+    ac1, ac2 = st.columns(2)
+    with ac1:
+        st.session_state.adsense_client = st.text_input(
+            "Publisher ID (ca-pub-...)",
+            value=st.session_state.get("adsense_client", ""),
+            placeholder="ca-pub-1234567890123456",
+            help="AdSense → Account → Account information → Publisher ID"
+        )
+    with ac2:
+        st.session_state.adsense_slot = st.text_input(
+            "Ad Slot ID",
+            value=st.session_state.get("adsense_slot", ""),
+            placeholder="1234567890",
+            help="AdSense → Ads → By ad unit → Ad unit → Ad slot ID"
+        )
+
+    st.session_state.adsense_format = st.selectbox(
+        "Ad Format",
+        ["auto", "rectangle", "horizontal", "vertical"],
+        index=["auto", "rectangle", "horizontal", "vertical"].index(
+            st.session_state.get("adsense_format", "auto")
+        ) if st.session_state.get("adsense_format", "auto") in ["auto", "rectangle", "horizontal", "vertical"] else 0
+    )
+
+    with st.expander("📖 কিভাবে AdSense সেটআপ করবেন?"):
+        st.markdown("""
+        1. [Google AdSense](https://www.google.com/adsense) এ অ্যাকাউন্ট খুলুন  
+        2. আপনার ওয়েবসাইট/ডোমেইন ভেরিফাই করুন  
+        3. **Ads → By ad unit → New ad unit** থেকে একটি Ad Unit বানান  
+        4. **Publisher ID** (`ca-pub-XXXXXXXX`) কপি করে উপরে পেস্ট করুন  
+        5. **Ad Slot ID** কপি করে পেস্ট করুন  
+        6. **Enable Google AdSense** টগল চালু করুন  
+        7. Save / Rerun — Free ইউজারদের চ্যাটে রিয়েল অ্যাড আসবে  
+
+        ⚠️ **নোট:**  
+        - Streamlit Cloud / custom domain এ AdSense কাজ করতে ডোমেইন AdSense-এ অ্যাপ্রুভড থাকতে হবে  
+        - লোকালহোস্টে সাধারণত অ্যাড লোড হয় না  
+        - Premium ইউজারদের কখনো অ্যাড দেখাবে না  
+        """)
+
+    if st.button("💾 Save AdSense Settings", type="primary", use_container_width=True):
+        st.success("AdSense settings saved!")
+        st.rerun()
+
     st.markdown("---")
     st.markdown("### 👥 All Users")
+    st.caption("IP/Location: ইউজার **লগইন করার সময়** অটো আপডেট হয়। লোকালহোস্টে কখনো কখনো server IP দেখায়।")
+
+    if st.button("🔄 Refresh my IP/Location now", key="refresh_net"):
+        ip, loc = get_user_network_info()
+        if st.session_state.username in st.session_state.users_db:
+            st.session_state.users_db[st.session_state.username]["ip"] = ip
+            st.session_state.users_db[st.session_state.username]["location"] = loc
+        st.success(f"IP: {ip} | Location: {loc}")
+        st.rerun()
 
     search = st.text_input("🔍 Search user", placeholder="username, email, phone...")
     filter_plan = st.selectbox("Filter", ["All", "Premium", "Free", "Banned"])
@@ -739,8 +907,8 @@ elif menu == "👑 Admin Panel":
                     "name": nn or nu,
                     "email": ne or f"{nu}@gmail.com",
                     "phone": np or "N/A",
-                    "ip": random_ip(),
-                    "location": random_location(),
+                    "ip": get_user_network_info()[0],
+                    "location": get_user_network_info()[1],
                     "joined": datetime.now().strftime("%Y-%m-%d"),
                     "banned": False,
                     "messages_count": 0
