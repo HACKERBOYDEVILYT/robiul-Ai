@@ -25,9 +25,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# ========== এখানে API Key বসানো আছে ==========
 DEFAULT_API_KEY = "sk-RgX4cJYVY19xrznd5foXVstzRhlKc8V4NyE2kD6rjNtJKwK3"
-# =============================================
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -41,7 +39,7 @@ with st.sidebar:
     api_key = st.text_input("AgentRouter API Key", value=DEFAULT_API_KEY, type="password")
     model = st.selectbox(
         "Model",
-        ["gpt-5.6", "chatgpt-5.6", "gpt-5.5", "gpt-5", "claude-opus-4-6", "deepseek-v3", "glm-5.2"],
+        ["gpt-5", "gpt-5.5", "gpt-5.6", "chatgpt-5.6", "claude-opus-4-6", "deepseek-v3", "glm-5.2", "gpt-4o", "gpt-4o-mini"],
         index=0
     )
 
@@ -50,7 +48,7 @@ with st.sidebar:
     st.metric("এই সেশনে মোট মেসেজ", st.session_state.total_messages)
     st.caption(f"সেশন শুরু: {st.session_state.start_time}")
 
-    if st.button("🗑️ চ্যাট ক্লিয়ার করো"):
+    if st.button("🗑️ চ্যাট ক্লিয়ার করো"):
         st.session_state.messages = []
         st.rerun()
 
@@ -83,8 +81,18 @@ if prompt := st.chat_input("কিছু লিখো..."):
                     messages=st.session_state.messages,
                     temperature=0.7,
                 )
-                reply = response.choices[0].message.content
+
+                # নিরাপদভাবে রেসপন্স নেওয়া
+                if hasattr(response, "choices") and len(response.choices) > 0:
+                    reply = response.choices[0].message.content
+                else:
+                    reply = f"অস্বাভাবিক রেসপন্স এসেছে:\n\n{response}"
+
                 st.markdown(reply)
                 st.session_state.messages.append({"role": "assistant", "content": reply})
+
             except Exception as e:
-                st.error(f"সমস্যা হয়েছে:\n\n{e}")
+                error_msg = str(e)
+                st.error(f"সমস্যা হয়েছে:\n\n{error_msg}")
+                # ডিবাগের জন্য পুরো এরর দেখানো
+                st.code(error_msg)
