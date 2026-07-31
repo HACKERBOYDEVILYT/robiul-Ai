@@ -75,10 +75,49 @@ st.markdown("""
     .user-card.banned { border-color: #7f1d1d; opacity: 0.7; }
     .info-label { color: #6b7280; font-size: 0.72rem; }
     .info-value { color: #e5e7eb; font-size: 0.88rem; font-weight: 500; }
-    div[data-testid="stChatMessage"] { background: transparent !important; border: none !important; padding: 6px 0 !important; }
+    /* Chat: User right side, AI left side (WhatsApp/ChatGPT style) */
+    div[data-testid="stChatMessage"] {
+        background: transparent !important;
+        border: none !important;
+        padding: 4px 0 !important;
+    }
+    /* User messages → right */
+    div[data-testid="stChatMessage"]:has(div[data-testid="stChatMessageAvatarUser"]),
+    div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
+        flex-direction: row-reverse !important;
+        justify-content: flex-end !important;
+    }
+    div[data-testid="stChatMessage"]:has(div[data-testid="stChatMessageAvatarUser"]) > div,
+    div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) > div {
+        background: linear-gradient(135deg, #1e1b4b 0%, #312e81 100%) !important;
+        border: 1px solid #4c1d95 !important;
+        border-radius: 18px 18px 4px 18px !important;
+        padding: 12px 16px !important;
+        margin-left: auto !important;
+        max-width: 85% !important;
+    }
+    /* AI messages → left */
+    div[data-testid="stChatMessage"]:has(div[data-testid="stChatMessageAvatarAssistant"]),
+    div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) {
+        flex-direction: row !important;
+        justify-content: flex-start !important;
+    }
+    div[data-testid="stChatMessage"]:has(div[data-testid="stChatMessageAvatarAssistant"]) > div,
+    div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) > div {
+        background: #16161f !important;
+        border: 1px solid #1f1f2e !important;
+        border-radius: 18px 18px 18px 4px !important;
+        padding: 12px 16px !important;
+        margin-right: auto !important;
+        max-width: 85% !important;
+    }
+    /* Fallback for all chat bubbles */
     div[data-testid="stChatMessage"] > div {
-        background: #16161f !important; border: 1px solid #1f1f2e !important;
-        border-radius: 16px !important; padding: 12px 16px !important;
+        background: #16161f !important;
+        border: 1px solid #1f1f2e !important;
+        border-radius: 16px !important;
+        padding: 12px 16px !important;
+        max-width: 85% !important;
     }
     .stButton > button {
         border-radius: 12px !important; font-weight: 600 !important;
@@ -448,71 +487,98 @@ elif menu == "💬 Chat":
     if not st.session_state.is_premium and st.session_state.total_messages > 0 and st.session_state.total_messages % 3 == 0:
         show_ad()
 
+    # ----- Messages: User right | AI left -----
     for msg in st.session_state.messages:
-        with st.chat_message(msg["role"]):
-            if msg.get("type") == "image":
-                st.image(msg["content"], use_container_width=True)
-            else:
-                st.markdown(msg["content"])
+        role = msg["role"]
+        if role == "user":
+            # User → right side
+            c1, c2 = st.columns([1, 3])
+            with c2:
+                with st.chat_message("user"):
+                    if msg.get("type") == "image":
+                        st.image(msg["content"], use_container_width=True)
+                    else:
+                        st.markdown(msg["content"])
+        else:
+            # AI → left side
+            c1, c2 = st.columns([3, 1])
+            with c1:
+                with st.chat_message("assistant"):
+                    if msg.get("type") == "image":
+                        st.image(msg["content"], use_container_width=True)
+                    else:
+                        st.markdown(msg["content"])
 
-    a1, a2, a3 = st.columns([1, 1, 10])
-    with a1:
-        if st.button("📎", help="Upload File / Image", use_container_width=True, key="btn_attach"):
+    # ----- Attachment panels (toggle) -----
+    if st.session_state.show_uploader:
+        with st.container():
+            st.markdown("**📎 Attach file or image**")
+            uploaded_file = st.file_uploader(
+                "Choose file",
+                type=["png", "jpg", "jpeg", "webp", "gif", "pdf", "txt"],
+                key="chat_file_uploader",
+                label_visibility="collapsed"
+            )
+            if uploaded_file:
+                if uploaded_file.type.startswith("image/"):
+                    st.image(uploaded_file, caption="Preview", width=220)
+                    if st.button("Send image", type="primary", key="send_image_btn"):
+                        st.session_state.messages.append({"role": "user", "content": uploaded_file, "type": "image"})
+                        st.session_state.total_messages += 1
+                        st.session_state.show_uploader = False
+                        reply = chat_reply("User sent an image. Please respond politely and ask what they want to know about it.")
+                        st.session_state.messages.append({"role": "assistant", "content": reply})
+                        st.rerun()
+                else:
+                    st.info(f"Ready: {uploaded_file.name}")
+                    if st.button("Send file", type="primary", key="send_file_btn"):
+                        st.session_state.messages.append({"role": "user", "content": f"📄 Sent a file: **{uploaded_file.name}**"})
+                        st.session_state.total_messages += 1
+                        st.session_state.show_uploader = False
+                        reply = chat_reply(f"User sent a file named {uploaded_file.name}. Acknowledge it.")
+                        st.session_state.messages.append({"role": "assistant", "content": reply})
+                        st.rerun()
+
+    if st.session_state.show_voice:
+        with st.container():
+            st.markdown("**🎤 Voice message**")
+            audio_data = st.audio_input("Record", key="chat_audio_input", label_visibility="collapsed")
+            if audio_data is not None:
+                st.audio(audio_data)
+                if st.button("Send voice", type="primary", key="send_voice_btn"):
+                    if not api_key:
+                        st.error("API Key missing")
+                    else:
+                        with st.spinner("Transcribing..."):
+                            try:
+                                text = transcribe_audio(audio_data)
+                                st.session_state.messages.append({"role": "user", "content": f"🎤 {text}"})
+                                st.session_state.total_messages += 1
+                                st.session_state.show_voice = False
+                                reply = chat_reply(text)
+                                st.session_state.messages.append({"role": "assistant", "content": reply})
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Voice error: {e}")
+
+    # ----- ChatGPT/Grok style input bar (icons + text) -----
+    # Streamlit can't put widgets inside chat_input, so icons sit just above it
+    bar1, bar2, bar3, bar4 = st.columns([1, 1, 1, 8])
+    with bar1:
+        if st.button("📎", help="File / Image", use_container_width=True, key="btn_attach"):
             st.session_state.show_uploader = not st.session_state.show_uploader
             st.session_state.show_voice = False
             st.rerun()
-    with a2:
-        if st.button("🎤", help="Voice Message", use_container_width=True, key="btn_voice"):
+    with bar2:
+        if st.button("🖼️", help="Image only", use_container_width=True, key="btn_pic"):
+            st.session_state.show_uploader = not st.session_state.show_uploader
+            st.session_state.show_voice = False
+            st.rerun()
+    with bar3:
+        if st.button("🎤", help="Voice", use_container_width=True, key="btn_voice"):
             st.session_state.show_voice = not st.session_state.show_voice
             st.session_state.show_uploader = False
             st.rerun()
-
-    if st.session_state.show_uploader:
-        uploaded_file = st.file_uploader(
-            "File বা ছবি সিলেক্ট করুন",
-            type=["png", "jpg", "jpeg", "webp", "gif", "pdf", "txt"],
-            key="chat_file_uploader"
-        )
-        if uploaded_file:
-            if uploaded_file.type.startswith("image/"):
-                st.image(uploaded_file, caption="Selected image", use_container_width=True)
-                if st.button("📤 Send Image", use_container_width=True, type="primary", key="send_image_btn"):
-                    st.session_state.messages.append({"role": "user", "content": uploaded_file, "type": "image"})
-                    st.session_state.total_messages += 1
-                    st.session_state.show_uploader = False
-                    reply = chat_reply("User sent an image. Please respond politely and ask what they want to know about it.")
-                    st.session_state.messages.append({"role": "assistant", "content": reply})
-                    st.rerun()
-            else:
-                st.info(f"File ready: {uploaded_file.name}")
-                if st.button("📤 Send File", use_container_width=True, type="primary", key="send_file_btn"):
-                    st.session_state.messages.append({"role": "user", "content": f"📄 Sent a file: **{uploaded_file.name}**"})
-                    st.session_state.total_messages += 1
-                    st.session_state.show_uploader = False
-                    reply = chat_reply(f"User sent a file named {uploaded_file.name}. Acknowledge it.")
-                    st.session_state.messages.append({"role": "assistant", "content": reply})
-                    st.rerun()
-
-    if st.session_state.show_voice:
-        audio_data = st.audio_input("আপনার ভয়েস রেকর্ড করুন", key="chat_audio_input")
-        if audio_data is not None:
-            st.audio(audio_data)
-            if st.button("📤 Send Voice", use_container_width=True, type="primary", key="send_voice_btn"):
-                if not api_key:
-                    st.error("API Key missing")
-                else:
-                    with st.spinner("Listening & converting..."):
-                        try:
-                            text = transcribe_audio(audio_data)
-                            st.success(f"You said: {text}")
-                            st.session_state.messages.append({"role": "user", "content": f"🎤 {text}"})
-                            st.session_state.total_messages += 1
-                            st.session_state.show_voice = False
-                            reply = chat_reply(text)
-                            st.session_state.messages.append({"role": "assistant", "content": reply})
-                            st.rerun()
-                        except Exception as e:
-                            st.error(f"Voice error: {e}")
 
     if prompt := st.chat_input("Message Robiul AI..."):
         if not api_key:
@@ -520,20 +586,25 @@ elif menu == "💬 Chat":
             st.stop()
         st.session_state.messages.append({"role": "user", "content": prompt})
         st.session_state.total_messages += 1
-        # track user message count
         if st.session_state.username in st.session_state.users_db:
             st.session_state.users_db[st.session_state.username]["messages_count"] = \
                 st.session_state.users_db[st.session_state.username].get("messages_count", 0) + 1
-        with st.chat_message("user"):
-            st.markdown(prompt)
-        with st.chat_message("assistant"):
-            with st.spinner("Thinking..."):
-                try:
-                    reply = chat_reply(prompt)
-                    st.markdown(reply)
-                    st.session_state.messages.append({"role": "assistant", "content": reply})
-                except Exception as e:
-                    st.error(f"Error: {e}")
+        # User right
+        _u1, _u2 = st.columns([1, 3])
+        with _u2:
+            with st.chat_message("user"):
+                st.markdown(prompt)
+        # AI left
+        _a1, _a2 = st.columns([3, 1])
+        with _a1:
+            with st.chat_message("assistant"):
+                with st.spinner("Thinking..."):
+                    try:
+                        reply = chat_reply(prompt)
+                        st.markdown(reply)
+                        st.session_state.messages.append({"role": "assistant", "content": reply})
+                    except Exception as e:
+                        st.error(f"Error: {e}")
 
 elif menu == "🎨 Image Gen":
     st.markdown("# 🎨 Image Generator")
