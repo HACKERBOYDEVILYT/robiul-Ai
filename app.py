@@ -404,6 +404,121 @@ for k, v in defaults.items():
     if k not in st.session_state:
         st.session_state[k] = v
 
+# ----- Login session persistence (survive page refresh) -----
+SESSION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "login_sessions.json")
+USERS_DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "users_db.json")
+
+def load_users_db():
+    try:
+        if os.path.exists(USERS_DB_FILE):
+            with open(USERS_DB_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+    except Exception:
+        pass
+    return None
+
+def save_users_db():
+    try:
+        with open(USERS_DB_FILE, "w", encoding="utf-8") as f:
+            json.dump(st.session_state.users_db, f, indent=2, default=str)
+    except Exception:
+        pass
+
+# Load persisted users (merge with demo)
+_saved_users = load_users_db()
+if _saved_users and isinstance(_saved_users, dict):
+    for uk, uv in _saved_users.items():
+        if uk not in st.session_state.users_db:
+            st.session_state.users_db[uk] = uv
+        else:
+            for field in ["email", "phone", "ip", "location", "joined", "banned", "messages_count", "premium", "name", "firebase_uid"]:
+                if field in uv:
+                    st.session_state.users_db[uk][field] = uv[field]
+
+def _load_sessions():
+    try:
+        if os.path.exists(SESSION_FILE):
+            with open(SESSION_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+    except Exception:
+        pass
+    return {}
+
+def _save_sessions(data):
+    try:
+        with open(SESSION_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    except Exception:
+        pass
+
+def create_login_session(username):
+    """Save login so refresh doesn't log out"""
+    import secrets
+    token = secrets.token_hex(16)
+    sessions = _load_sessions()
+    sessions[token] = {
+        "username": username,
+        "created": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    # keep only last 50 sessions
+    if len(sessions) > 50:
+        for k in list(sessions.keys())[:-50]:
+            del sessions[k]
+    _save_sessions(sessions)
+    try:
+        st.query_params["sid"] = token
+    except Exception:
+        pass
+    st.session_state["_sid"] = token
+    return token
+
+def restore_login_session():
+    """Try restore login from URL token"""
+    if st.session_state.get("logged_in"):
+        return
+    token = None
+    try:
+        token = st.query_params.get("sid")
+    except Exception:
+        pass
+    if not token:
+        token = st.session_state.get("_sid")
+    if not token:
+        return
+    sessions = _load_sessions()
+    info = sessions.get(token)
+    if not info:
+        return
+    uname = info.get("username")
+    users = st.session_state.users_db
+    if uname and uname in users and not users[uname].get("banned", False):
+        st.session_state.logged_in = True
+        st.session_state.username = uname
+        st.session_state.is_premium = users[uname].get("premium", False)
+        st.session_state.user_name = users[uname].get("name", uname)
+        st.session_state["_sid"] = token
+
+def clear_login_session():
+    token = st.session_state.get("_sid")
+    try:
+        token = token or st.query_params.get("sid")
+    except Exception:
+        pass
+    if token:
+        sessions = _load_sessions()
+        if token in sessions:
+            del sessions[token]
+            _save_sessions(sessions)
+    try:
+        if "sid" in st.query_params:
+            del st.query_params["sid"]
+    except Exception:
+        pass
+    st.session_state["_sid"] = None
+
+# Restore login on every page load
+restore_login_session()
+
 api_key = get_api_key()
 
 def get_client():
@@ -554,6 +669,8 @@ if not st.session_state.logged_in:
                             st.session_state.user_name = users[uname].get("name", uname)
                             st.session_state.firebase_uid = data.get("localId")
                             st.session_state.firebase_token = data.get("idToken")
+                            create_login_session(uname)
+                            save_users_db()
                             st.success(f"Welcome, {st.session_state.user_name}!")
                             st.rerun()
             st.caption("Local admin login নিচে ↓")
@@ -573,6 +690,8 @@ if not st.session_state.logged_in:
                             ip, loc = get_user_network_info()
                             users[login_user]["ip"] = ip
                             users[login_user]["location"] = loc
+                            create_login_session(login_user)
+                            save_users_db()
                             st.rerun()
                     else:
                         st.error("Wrong username or password")
@@ -592,6 +711,8 @@ if not st.session_state.logged_in:
                         ip, loc = get_user_network_info()
                         users[login_user]["ip"] = ip
                         users[login_user]["location"] = loc
+                        create_login_session(login_user)
+                        save_users_db()
                         st.success(f"Welcome, {st.session_state.user_name}!")
                         st.rerun()
                 else:
@@ -632,6 +753,7 @@ if not st.session_state.logged_in:
                             "messages_count": 0,
                             "firebase_uid": data.get("localId", ""),
                         }
+                        save_users_db()
                         st.success("Firebase account created! এখন Login করুন।")
         else:
             reg_user = st.text_input("Username", key="reg_user")
@@ -661,6 +783,7 @@ if not st.session_state.logged_in:
                         "banned": False,
                         "messages_count": 0
                     }
+                    save_users_db()
                     st.success("Account created! এখন Login করুন।")
     st.stop()
 
@@ -703,12 +826,15 @@ with st.sidebar:
 
 # ==================== MAIN ====================
 if menu == "🚪 Logout":
+    clear_login_session()
     st.session_state.logged_in = False
     st.session_state.username = None
     st.session_state.is_premium = False
     st.session_state.user_name = None
     st.session_state.messages = []
     st.session_state.ref_image = None
+    st.session_state.firebase_uid = None
+    st.session_state.firebase_token = None
     st.rerun()
 
 elif menu == "💬 Chat":
