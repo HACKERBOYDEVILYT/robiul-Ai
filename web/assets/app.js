@@ -1,0 +1,8 @@
+const form=document.querySelector("#chat-form"),input=document.querySelector("#prompt"),messages=document.querySelector("#messages"),send=document.querySelector("#send"),statusEl=document.querySelector("#status"),voice=document.querySelector("#voice");
+function bubble(text,who){const el=document.createElement("div");el.className="bubble "+who;el.textContent=text;messages.append(el);el.scrollIntoView({behavior:"smooth",block:"end"});return el}
+async function health(){try{const r=await fetch("/api/health");const d=await r.json();statusEl.textContent=d.ai_configured?"SYSTEM ONLINE":"AI KEY NEEDED"}catch{statusEl.textContent="API OFFLINE"}}
+form.addEventListener("submit",async e=>{e.preventDefault();const message=input.value.trim();if(!message)return;bubble(message,"user");input.value="";send.disabled=true;const pending=bubble("ভাবছি…","assistant");try{const r=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message})});const d=await r.json();if(!r.ok)throw new Error(d.detail||"Request failed");pending.textContent=d.reply||"কোনো উত্তর পাওয়া যায়নি।"}catch(err){pending.textContent="সমস্যা: "+err.message}finally{send.disabled=false;input.focus()}});
+const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(SpeechRecognition){voice.addEventListener("click",()=>{const rec=new SpeechRecognition();rec.lang="bn-BD";rec.interimResults=false;rec.onresult=e=>{input.value=e.results[0][0].transcript;input.focus()};rec.onerror=()=>{};rec.start()})}else{voice.disabled=true;voice.title="Speech recognition is not supported in this browser"}
+if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/assets/sw.js").catch(()=>{}));
+health();
