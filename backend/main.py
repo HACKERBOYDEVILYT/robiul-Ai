@@ -120,10 +120,10 @@ async def chat_stream(payload: ChatRequest):
     async def events():
         try:
             async for piece in _reply_stream(payload):
-                yield "data: " + json.dumps({"text": piece}, ensure_ascii=False) + "\\n\\n"
-            yield "data: [DONE]\\n\\n"
+                yield "data: " + json.dumps({"text": piece}, ensure_ascii=False) + "\n\n"
+            yield "data: [DONE]\n\n"
         except Exception as exc:
-            yield "data: " + json.dumps({"error": str(exc)}, ensure_ascii=False) + "\\n\\n"
+            yield "data: " + json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n\n"
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
